@@ -37,6 +37,9 @@ public class AssetItem : Base.BaseAssetItem
     public UFortItemSeriesDefinition? Series { get; set; }
     public string? SetName { get; set; }
 
+    public override bool ShowSeries => !string.IsNullOrWhiteSpace(SeriesName);
+    public override string SeriesName => Series?.DisplayName.Text?.ToLower().TitleCase() ?? string.Empty;
+
     public const int INVALID_SEASON = int.MaxValue;
 
     private static SKColor InnerBackgroundColor = SKColor.Parse("#2bb5f3");
@@ -59,7 +62,7 @@ public class AssetItem : Base.BaseAssetItem
         Id = Guid.NewGuid();
         CreationData = args;
 
-        IsFavorite = AppSettings.Application.FavoriteAssets.Contains(CreationData.ObjectPath ?? string.Empty);
+        IsFavorite = AppSettings.Application.FavoriteAssets.Contains(CreationData.Object.GetPathName());
 
         Rarity = CreationData.Object.GetOrDefault("Rarity", EFortRarity.Uncommon);
         
@@ -81,41 +84,53 @@ public class AssetItem : Base.BaseAssetItem
             Series = SeriesCache.GetOrAdd(seriesPackage.Name,
                 _ => seriesPackage.Load<UFortItemSeriesDefinition>());
         }
-
-        // Everything the grid needs (rarity, set, season, series, icon path) is now captured, so
-        // drop the parsed asset object. It re-parses on demand for export/preview/styles. This is
-        // the main lever that keeps a loaded tab from pinning thousands of parsed UObjects in RAM.
-        CreationData.ReleaseObject();
-    }
-
-    // Grid thumbnails render small — cap decodes at 256px (4-16x less memory than native icon res).
-    private const int IconDisplayMaxDimension = 256;
-
-    private static SKBitmap? DownscaleToFit(SKBitmap source, int maxDimension)
-    {
-        var longest = Math.Max(source.Width, source.Height);
-        if (longest <= maxDimension) return null;
-        var scale = maxDimension / (float) longest;
-        var info = new SKImageInfo(Math.Max(1, (int) (source.Width * scale)),
-            Math.Max(1, (int) (source.Height * scale)), source.ColorType, source.AlphaType);
-        return source.Resize(info, SKFilterQuality.Medium);
     }
 
     public async Task LoadBitmapAsync()
     {
+        if (IconDisplayImage is not null) return;
+
         var iconPath = CreationData.LowResIconPath ?? CreationData.HighResIconPath;
-        if (iconPath is null) return;
+        var iconAssetPath = CreationData.IconAssetPath;
+        if (iconPath is null && iconAssetPath is null) return;
 
-        IconDisplayImage = await TryLoadIconBitmapAsync(iconPath);
-
-        if (IconDisplayImage is null)
+        var iconLoadSemaphore = AssetLoading.IconLoadSemaphore;
+        await iconLoadSemaphore.WaitAsync();
+        try
         {
-            var placeholderPath = AssetLoading.Get(CreationData.ExportType).PlaceholderIconPath;
-            if (!string.Equals(iconPath, placeholderPath, StringComparison.OrdinalIgnoreCase))
-                IconDisplayImage = await TryLoadIconBitmapAsync(placeholderPath);
-        }
+            if (IconDisplayImage is not null) return;
 
-        BackgroundImage = CreateBackgroundImage();
+            IconDisplayImage = iconAssetPath is not null
+                ? TryLoadAssetBitmap(iconAssetPath)
+                : await TryLoadIconBitmapAsync(iconPath!);
+
+            if (IconDisplayImage is null)
+            {
+                var placeholderPath = AssetLoading.Get(CreationData.ExportType).PlaceholderIconPath;
+                if (!string.Equals(iconPath, placeholderPath, StringComparison.OrdinalIgnoreCase))
+                    IconDisplayImage = await TryLoadIconBitmapAsync(placeholderPath);
+            }
+
+            BackgroundImage = CreateBackgroundImage();
+        }
+        finally
+        {
+            iconLoadSemaphore.Release();
+        }
+    }
+
+    private static WriteableBitmap? TryLoadAssetBitmap(string iconAssetPath)
+    {
+        try
+        {
+            using var stream = Avalonia.Platform.AssetLoader.Open(new Uri(iconAssetPath));
+            using var iconBitmap = SKBitmap.Decode(stream);
+            return iconBitmap?.ToWriteableBitmap();
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static async Task<WriteableBitmap?> TryLoadIconBitmapAsync(string iconPath)
@@ -123,14 +138,8 @@ public class AssetItem : Base.BaseAssetItem
         try
         {
             var texture = await UEParse.Provider!.SafeLoadPackageObjectAsync<UTexture2D>(iconPath);
-            using var iconBitmap = texture?.Decode(maxMipSize: IconDisplayMaxDimension)?.ToSkBitmap();
-            if (iconBitmap is null) return null;
-
-            // Grid icons never need full resolution; reading the 256px mip (and downscaling a texture
-            // without one) keeps hundreds of realized icons from holding megabytes each. Upstream reads
-            // the 128px mip, which goes soft on a Retina screen once the tiles are zoomed past 1x.
-            using var scaled = DownscaleToFit(iconBitmap, IconDisplayMaxDimension);
-            return (scaled ?? iconBitmap).ToWriteableBitmap();
+            using var iconBitmap = texture?.Decode(maxMipSize: 128)?.ToSkBitmap();
+            return iconBitmap?.ToWriteableBitmap();
         }
         catch
         {
@@ -200,6 +209,17 @@ public class AssetItem : Base.BaseAssetItem
     
     public override async Task SaveIcon()
     {
+        if (CreationData.IconAssetPath is { } iconAssetPath)
+        {
+            if (await App.SaveFileDialog(suggestedFileName: CreationData.DisplayName, Globals.PNGFileType) is not { } assetSavePath)
+                return;
+
+            await using var iconStream = Avalonia.Platform.AssetLoader.Open(new Uri(iconAssetPath));
+            await using var fileStream = File.Create(assetSavePath);
+            await iconStream.CopyToAsync(fileStream);
+            return;
+        }
+
         var iconPath = CreationData.HighResIconPath ?? CreationData.LowResIconPath;
         if (iconPath is null || await UEParse.Provider!.SafeLoadPackageObjectAsync<UTexture2D>(iconPath) is not { } texture)
         {

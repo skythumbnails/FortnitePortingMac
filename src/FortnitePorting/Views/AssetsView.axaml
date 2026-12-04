@@ -39,9 +39,9 @@
                         <controls:IconText Text="Show Names" Icon="{Binding ShowNamesIcon}" />
                     </ToggleButton>
                     <Button HorizontalAlignment="Stretch" Command="{Binding ExportAllIconsCommand}"
-                            IsEnabled="{Binding AssetLoader.ActiveLoader.FinishedLoading, FallbackValue=False}"
-                            ToolTip.Tip="Export all high-res icons for the current category to a folder">
-                        <controls:IconText Text="Export Icons" Icon="FolderMultipleImage" />
+                            IsEnabled="{Binding AssetLoader.ActiveLoader.FinishedLoading, FallbackValue=False}">
+                        <controls:IconText Text="{Binding AssetLoader.ActiveLoader.ExportIconsButtonLabel, FallbackValue=Export All Icons}"
+                                           Icon="FolderMultipleImage" />
                     </Button>
                 </StackPanel>
             </sidebar:Sidebar.Footer>
@@ -345,15 +345,19 @@
                                                 <Image Source="{Binding Asset.IconDisplayImage}" />
                                             </Border>
 
-                                            <TextBlock Grid.Row="0" Grid.Column="2" Classes="BodyStrongTextBlockStyle"
-                                                       VerticalAlignment="Bottom" TextAlignment="Left"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Text="{Binding Asset.CreationData.DisplayName}" />
-                                            <TextBlock Grid.Row="1" Grid.Column="2"
-                                                       Classes="BodyTextBlockStyle TextFillColorSecondaryBrush"
-                                                       VerticalAlignment="Top"
-                                                       Text="{Binding Asset.CreationData.Description}"
-                                                       TextAlignment="Left" TextWrapping="Wrap"/>
+                                            <StackPanel Grid.Row="0" Grid.RowSpan="2" Grid.Column="2"
+                                                        VerticalAlignment="Center"
+                                                        Spacing="{ext:Space 0.5}">
+                                                <TextBlock Classes="BodyStrongTextBlockStyle"
+                                                           TextAlignment="Left" TextTrimming="CharacterEllipsis"
+                                                           Text="{Binding Asset.CreationData.DisplayName}" />
+                                                <TextBlock Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"
+                                                           IsVisible="{Binding Asset.ShowSeries}"
+                                                           Text="{Binding Asset.SeriesName}" />
+                                                <TextBlock Classes="BodyTextBlockStyle TextFillColorSecondaryBrush"
+                                                           Text="{Binding Asset.CreationData.Description}"
+                                                           TextAlignment="Left" TextWrapping="Wrap"/>
+                                            </StackPanel>
                                         </Grid>
                                     </controls:ContentCard>
 
@@ -545,7 +549,6 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="{ext:Space 1}" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
@@ -592,25 +595,7 @@
                         </StackPanel>
                     </Button>
 
-                    <Button Grid.Column="1" ToolTip.Tip="Forge Extras"
-                            Margin="{ext:Space 1, 0, 0, 0}">
-                        <material:MaterialIcon Kind="Anvil" Width="16" Height="16" />
-                        <Button.Flyout>
-                            <MenuFlyout>
-                                <MenuItem Header="Slurp Shader" Command="{Binding ExportForgeModuleCommand}" CommandParameter="FV4: Slurp Master Shader" />
-                                <MenuItem Header="Crystal Shader" Command="{Binding ExportForgeModuleCommand}" CommandParameter="FV4: Crystal Shader" />
-                                <MenuItem Header="Crystal Dual Color" Command="{Binding ExportForgeModuleCommand}" CommandParameter="Crystal Dual Color " />
-                                <MenuItem Header="Hologram" Command="{Binding ExportForgeModuleCommand}" CommandParameter="FV4: Hologram" />
-                                <MenuItem Header="Z-Mask" Command="{Binding ExportForgeModuleCommand}" CommandParameter="FV4: Z-Mask" />
-                                <MenuItem Header="Iridescent Shine" Command="{Binding ExportForgeModuleCommand}" CommandParameter="FV4: Iridescent Shine Color" />
-                                <MenuItem Header="Metal Env Reflection" Command="{Binding ExportForgeModuleCommand}" CommandParameter="FV4: Metal Environment Reflection Color" />
-                                <MenuItem Header="Hyper Detail" Command="{Binding ExportForgeModuleCommand}" CommandParameter="FV4: Hyper Detail" />
-                                <MenuItem Header="Emission FX Textures" Command="{Binding ExportForgeModuleCommand}" CommandParameter="FV4: Emmision FX Textures" />
-                            </MenuFlyout>
-                        </Button.Flyout>
-                    </Button>
-
-                    <Button Grid.Column="2" ToolTip.Tip="Apply Tasty Rig"
+                    <Button Grid.Column="1" ToolTip.Tip="Apply Tasty Rig"
                             Command="{Binding ExportTastyRigCommand}"
                             Margin="{ext:Space 1, 0, 0, 0}"
                             IsVisible="{Binding IsTastyRigApplyVisible}"
@@ -618,7 +603,7 @@
                         <Image Width="16" Height="16" Source="/Assets/Icons/Tasty.png" />
                     </Button>
 
-                    <Button Grid.Column="4" ToolTip.Tip="Export Settings" Content="{material:MaterialIconExt Settings}"
+                    <Button Grid.Column="3" ToolTip.Tip="Export Settings" Content="{material:MaterialIconExt Settings}"
                             Command="{Binding OpenSettingsCommand}" />
 
                 </Grid>

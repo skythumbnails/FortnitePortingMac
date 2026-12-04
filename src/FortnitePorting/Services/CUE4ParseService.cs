@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -96,9 +98,6 @@ public partial class CUE4ParseService : ObservableObject, IService, IResettable
 
     private FortniteVersionResponse? _resolvedVersion;
     
-    // Chunk CDN authority derived from Epic's manifest response (see InitializeProvider).
-    private string _chunkHostAuthority = "http://download.epicgames.com";
-
     public DirectoryInfo CacheFolder => new(Path.Combine(App.ApplicationDataFolder.FullName, ".cache"));
 
     public CUE4ParseService()
@@ -246,21 +245,21 @@ public partial class CUE4ParseService : ObservableObject, IService, IResettable
         Provider.LoadOnDemandTocs = AppSettings.Installation.CurrentProfile is { TextureStreamingEnabled: true, UseTextureStreaming: true };
         Provider.LoadExtraDirectories = AppSettings.Installation.CurrentProfile.LoadInstalledBundles;
         Provider.ReadNaniteData = AppSettings.Installation.CurrentProfile.LoadNaniteData;
-        // (the archives mount in parallel, hundreds of them: each one setting the status and logging it queued every
-        // mount on the UI dispatcher's lock and the log file's. The status shows one at most every 100 ms; CUE4Parse
-        // logs each mount itself)
-        long lastMountStatus = 0;
+        Provider.OnDemandOptions = new IoStoreOnDemandOptions
+        {
+            ChunkHostUri = new Uri("https://egdownload.fastly-edge.com/", UriKind.Absolute),
+            ChunkCacheDirectory = CacheFolder,
+            Authorization = new AuthenticationHeaderValue("Bearer", AppSettings.Application.EpicAuth?.Token),
+            Timeout = TimeSpan.FromSeconds(AppSettings.Developer.RequestTimeoutSeconds)
+        };
+
         Provider.VfsMounted += (sender, _) =>
         {
             if (sender is not IAesVfsReader reader) return;
 
-            var now = Environment.TickCount64;
-            var last = System.Threading.Interlocked.Read(ref lastMountStatus);
-            if (now - last < 100 || System.Threading.Interlocked.CompareExchange(ref lastMountStatus, now, last) != last) return;
-
-            Status = reader.Name.Equals("plugin.utoc")
+            UpdateStatus(reader.Name.Equals("plugin.utoc")
                 ? $"Loading GameFeature {reader.Path.SubstringBeforeLast("\\").SubstringAfterLast("\\")}"
-                : $"Loading {reader.Name}";
+                : $"Loading {reader.Name}");
         };
     }
 
@@ -289,43 +288,15 @@ public partial class CUE4ParseService : ObservableObject, IService, IResettable
     [LoadingStage("Removing Outdated Cache Files", stage: 2, weight: 1)]
     private async Task CleanupCache()
     {
-        // Recursive. GetFiles() with no arguments only looks at the top level, so nothing under
-        // .cache/uondemandtoc/<BuildVersion>/ was ever expired — a stale or broken toc stayed
-        // cached indefinitely, and every Fortnite build a user has ever loaded kept its own
-        // folder of ~60MB tocs forever.
-        var files = CacheFolder.GetFiles("*", SearchOption.AllDirectories);
+        var files = CacheFolder.GetFiles();
 
         var cutoffDate = DateTime.Now - TimeSpan.FromDays(AppSettings.Developer.ChunkCacheLifetime);
         foreach (var file in files)
         {
             if (file.LastWriteTime >= cutoffDate) continue;
-
-            try { file.Delete(); } catch { /* in use or gone; it'll be caught next launch */ }
+            
+            file.Delete();
         }
-
-        // Then drop the build-version folders the prune just emptied, deepest first.
-        foreach (var directory in CacheFolder.GetDirectories("*", SearchOption.AllDirectories)
-                     .OrderByDescending(directory => directory.FullName.Length))
-        {
-            try
-            {
-                if (!directory.EnumerateFileSystemInfos().Any()) directory.Delete();
-            }
-            catch { /* ignored */ }
-        }
-    }
-    
-    [LoadingStage("Loading Oodle", stage: 3, weight: 1)]
-    private async Task InitializeNativeOodle()
-    {
-        if (OperatingSystem.IsWindows()) return;
-
-        // Restore native Oodle on macOS: the managed OodleSharp fallback added upstream in
-        // 4.2.1 cannot decompress some streamed texture/mesh blocks (exports lose parts,
-        // "Failed to decompress Oodle data ... Result: 0"). Same dylib we shipped through 4.1.9.
-        Dependencies.EnsureNoodle();
-        await OodleHelper.InitializeAsync(Dependencies.NoodleFile.FullName);
-        Log.Information("Native Oodle initialized: {Path}", Dependencies.NoodleFile.FullName);
     }
     
     [LoadingStage("Initializing Provider", stage: 4, weight: 10)]
@@ -340,133 +311,71 @@ public partial class CUE4ParseService : ObservableObject, IService, IResettable
         {
             case EFortniteVersion.LatestOnDemand:
             {
-                var manifestInfo = await Api.EpicGames.GetManifestInfoAsync();
-                if (manifestInfo is null) break;
-
-                // Epic is migrating chunk hosting off download.epicgames.com (mid-2026
-                // "predownload" infra); some edges of the old host serve stale or corrupt
-                // chunk data. Use the CDN host Epic's own manifest response points at,
-                // falling back to the legacy host if the response has no manifest URI.
-                var manifestUri = manifestInfo.Elements.FirstOrDefault()?.Manifests.FirstOrDefault()?.Uri;
-                if (manifestUri is not null)
-                    _chunkHostAuthority = manifestUri.GetLeftPart(UriPartial.Authority);
-                var chunkBaseUrl = manifestUri is not null
-                    ? _chunkHostAuthority + manifestUri.AbsolutePath.SubstringBeforeLast("/") + "/"
-                    : "http://download.epicgames.com/Builds/Fortnite/CloudDir/";
-                Log.Information("Chunk base URL: {Url}", chunkBaseUrl);
-
-                // Built here (not at provider setup) so it carries the freshly-verified Epic
-                // token AND the chunk host derived from Epic's manifest response — the legacy
-                // download.epicgames.com host is degrading region-by-region as Epic migrates
-                // CDNs, and this route serves streamed cosmetic payloads (icon textures, body
-                // mesh/texture bulk data). MUST be set before RegisterFiles registers the
-                // .uondemandtoc containers, which construct their downloader from it.
-                Provider.OnDemandOptions = new IoStoreOnDemandOptions
-                {
-                    ChunkHostUri = new Uri(_chunkHostAuthority + "/", UriKind.Absolute),
-                    ChunkCacheDirectory = CacheFolder,
-                    Authorization = new AuthenticationHeaderValue("Bearer", AppSettings.Application.EpicAuth?.Token),
-                    Timeout = TimeSpan.FromSeconds(AppSettings.Developer.RequestTimeoutSeconds)
-                };
-
                 var options = new ManifestParseOptions
                 {
-                    ChunkBaseUrl = chunkBaseUrl,
+                    ChunkBaseUrl = "https://egdownload.fastly-edge.com/Builds/Fortnite/CloudDir/",
                     ChunkCacheDirectory = CacheFolder.FullName,
                     ManifestCacheDirectory = CacheFolder.FullName,
                     Decompressor = Compression.Decompressor,
-                    CacheChunksAsIs = true
+                    CacheChunksAsIs = true,
+                    Client = CreateManifestClient()
                 };
-                
-                var (manifest, element) = await manifestInfo.DownloadAndParseAsync(options);
-                LiveManifest = manifest;
-                await Provider.RegisterFiles(manifest);
 
-                // Fortnite 41.20+ split cosmetics into a separate "content build": the base manifest
-                // no longer carries the cosmetic paks (or Cloud/IoStoreOnDemand.ini). Instead,
-                // Cloud/cloudcontent.json points at a second FortniteContentBuilds manifest whose
-                // pak/ucas/utoc set holds the cosmetic content — icon textures included. Without
-                // registering it, every cosmetic icon falls back to the pink placeholder.
-                await RegisterContentBuildAsync(manifest);
+                var manifests = await Api.FortnitePorting.Manifests();
+                if (manifests is null) break;
 
-                var manifests = await Api.Dilly.Manifests();
-                if (manifests.FirstOrDefault(x => x.AppName == "Fortnite_Studio")?.DownloadUrl is { } studioDownloadUrl
-                    && await Api.DownloadFileAsync(studioDownloadUrl, CacheFolder) is { } studioManifestFile)
-                {
-                    var studioManifestBytes = await File.ReadAllBytesAsync(studioManifestFile.FullName);
-                    var studioManifest = FBuildPatchAppManifest.Deserialize(studioManifestBytes, options);
-                    await Provider.RegisterFiles(studioManifest);
-                }
+                if (manifests.Live is { Url: { } liveUrl })
+                    LiveManifest = await DownloadAndRegisterManifestAsync(liveUrl, options);
+                else
+                    Log.Warning("Live manifest is unavailable");
+
+                if (manifests.Studio is { Url: { } studioUrl })
+                    await DownloadAndRegisterManifestAsync(studioUrl, options);
+                else
+                    Log.Warning("Studio manifest is unavailable");
 
                 break;
             }
             default:
             {
-                // Built here (not at provider setup) so it carries the freshly-verified Epic
-                // token AND the chunk host derived from Epic's manifest response — the legacy
-                // download.epicgames.com host is degrading region-by-region as Epic migrates
-                // CDNs, and this route serves streamed cosmetic payloads (icon textures, body
-                // mesh/texture bulk data). MUST be set before RegisterFiles registers the
-                // .uondemandtoc containers, which construct their downloader from it.
-                Provider.OnDemandOptions = new IoStoreOnDemandOptions
-                {
-                    ChunkHostUri = new Uri(_chunkHostAuthority + "/", UriKind.Absolute),
-                    ChunkCacheDirectory = CacheFolder,
-                    Authorization = new AuthenticationHeaderValue("Bearer", AppSettings.Application.EpicAuth?.Token),
-                    Timeout = TimeSpan.FromSeconds(AppSettings.Developer.RequestTimeoutSeconds)
-                };
-
                 await Provider.InitializeAsync();
                 break;
             }
         }
     }
 
-    private async Task RegisterContentBuildAsync(FBuildPatchAppManifest manifest)
+    private async Task<FBuildPatchAppManifest?> DownloadAndRegisterManifestAsync(string url, ManifestParseOptions options)
     {
-        try
+        var destination = Path.Combine(CacheFolder.FullName, url.SubstringBefore('?').SubstringAfterLast('/'));
+
+        var manifestFile = new FileInfo(destination);
+        if (manifestFile is { Exists: true, Length: > 0 })
+            manifestFile.LastWriteTime = DateTime.Now;
+        else if (await Api.DownloadFileAsync(url, destination) is null)
+            return null;
+
+        var manifest = FBuildPatchAppManifest.Deserialize(await File.ReadAllBytesAsync(destination), options);
+        await Provider.RegisterFiles(manifest);
+        return manifest;
+    }
+
+    private static HttpClient CreateManifestClient()
+    {
+        return new HttpClient(new SocketsHttpHandler
         {
-            var cloudContentFile = manifest.Files.FirstOrDefault(x =>
-                x.FileName.Equals("Cloud/cloudcontent.json", StringComparison.OrdinalIgnoreCase));
-            if (cloudContentFile is null) return;
-
-            var cloudContentText = System.Text.Encoding.UTF8.GetString(await cloudContentFile.GetStream().SaveBytesAsync());
-            var contentManifestPath = Newtonsoft.Json.Linq.JObject.Parse(cloudContentText)["ManifestPath"]?.ToString();
-            if (string.IsNullOrEmpty(contentManifestPath)) return;
-
-            UpdateStatus("Loading Content Build");
-            Log.Information("Content build manifest: {Path}", contentManifestPath);
-
-            var contentOptions = new ManifestParseOptions
-            {
-                // Content-build chunks live under the content CloudDir, not the base one.
-                ChunkBaseUrl = _chunkHostAuthority + "/" + contentManifestPath.SubstringBeforeLast("/") + "/",
-                ChunkCacheDirectory = CacheFolder.FullName,
-                ManifestCacheDirectory = CacheFolder.FullName,
-                Decompressor = Compression.Decompressor,
-                CacheChunksAsIs = true
-            };
-
-            var contentManifestFile = new FileInfo(Path.Combine(CacheFolder.FullName, contentManifestPath.SubstringAfterLast("/")));
-            if (!contentManifestFile.Exists || contentManifestFile.Length == 0)
-            {
-                await Api.DownloadFileAsync($"http://download.epicgames.com/{contentManifestPath}", contentManifestFile.FullName);
-                contentManifestFile.Refresh();
-                if (!contentManifestFile.Exists || contentManifestFile.Length == 0)
-                {
-                    await Api.DownloadFileAsync($"{_chunkHostAuthority}/{contentManifestPath}", contentManifestFile.FullName);
-                    contentManifestFile.Refresh();
-                }
-            }
-
-            var contentManifest = FBuildPatchAppManifest.Deserialize(
-                await File.ReadAllBytesAsync(contentManifestFile.FullName), contentOptions);
-            await Provider.RegisterFiles(contentManifest);
-        }
-        catch (Exception e)
+            UseCookies = false,
+            UseProxy = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            MaxConnectionsPerServer = 256,
+            EnableMultipleHttp2Connections = true,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2)
+        })
         {
-            Log.Warning("Failed to register content-build archives: {Error}", e.ToString());
-        }
+            DefaultRequestVersion = HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+            Timeout = TimeSpan.FromSeconds(AppSettings.Developer.RequestTimeoutSeconds)
+        };
     }
 
     [LoadingStage("Loading Texture Streaming", stage: 5, weight: 5)]
@@ -542,23 +451,10 @@ public partial class CUE4ParseService : ObservableObject, IService, IResettable
         Provider.LoadVirtualPaths();
         Provider.PostMount();
         
-        // Upstream 4.2.2 skips locres entirely for English (nothing to localize). For other
-        // languages, bound the culture load: on a cold chunk cache each locres file can stall
-        // up to the 30s HTTP timeout, wedging startup at this stage for hours.
-        if (AppSettings.Installation.CurrentProfile.GameLanguage is not ELanguage.English)
+        if (AppSettings.Installation.CurrentProfile.GameLanguage is not ELanguage.English 
+            && !Provider.TryChangeCulture(Provider.GetLanguageCode(AppSettings.Installation.CurrentProfile.GameLanguage)))
         {
-            var cultureTask = Task.Run(() =>
-                Provider.TryChangeCulture(Provider.GetLanguageCode(AppSettings.Installation.CurrentProfile.GameLanguage)));
-            var finished = await Task.WhenAny(cultureTask, Task.Delay(TimeSpan.FromSeconds(90)));
-            if (finished != cultureTask)
-            {
-                Log.Warning("Culture/locres load exceeded 90s (cold cache?); continuing without localized names");
-                Info.Message("Internationalization", "Language files are still downloading, item names may be unlocalized until the next launch.");
-            }
-            else if (!cultureTask.Result)
-            {
-                Info.Message("Internationalization", $"Failed to load language \"{AppSettings.Installation.CurrentProfile.GameLanguage.Description}\"");
-            }
+            Info.Message("Internationalization", $"Failed to load language \"{AppSettings.Installation.CurrentProfile.GameLanguage.Description}\"");
         }
     }
 

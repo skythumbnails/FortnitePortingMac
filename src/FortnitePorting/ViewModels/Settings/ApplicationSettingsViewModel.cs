@@ -20,9 +20,11 @@ using FortnitePorting.Models.API.Responses;
 using FortnitePorting.Models.Assets.Base;
 using FortnitePorting.Models.Map;
 using FortnitePorting.Models.Radio;
+using FortnitePorting.Services;
 using FortnitePorting.Shared.Extensions;
 using FortnitePorting.Validators;
 using Material.Icons;
+using NAudio.Wave;
 using Newtonsoft.Json;
 
 namespace FortnitePorting.ViewModels.Settings;
@@ -70,24 +72,18 @@ public partial class ApplicationSettingsViewModel : SettingsViewModelBase
     [ObservableProperty] private bool _useDefaultExportLoadType = false;
     [ObservableProperty] private EExportType _defaultExportLoadType = EExportType.Outfit;
     [ObservableProperty] private EExportLocation _defaultExportLocation = EExportLocation.Blender;
+    [ObservableProperty] private int _maxParallelIconLoads = AssetLoaderService.DefaultMaxParallelIconLoads;
     [ObservableProperty] private EpicAuthResponse? _epicAuth;
     
     [ObservableProperty, NotifyPropertyChangedFor(nameof(TransparencyHints))] private EThemeType _theme = EThemeType.Amethyst;
     
     [JsonIgnore]
-    public ObservableCollection<WindowTransparencyLevel> TransparencyHints => Theme switch
-    {
-        // Mica prefers the Windows Mica material (falls back to blur on macOS).
-        EThemeType.Mica => [WindowTransparencyLevel.Mica, WindowTransparencyLevel.AcrylicBlur],
-        // Tahoe's liquid-glass panels need the native blur behind the window to frost through.
-        EThemeType.Tahoe => [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur],
-        _ => [WindowTransparencyLevel.AcrylicBlur]
-    };
+    public ObservableCollection<WindowTransparencyLevel> TransparencyHints => Theme is EThemeType.Mica ? [WindowTransparencyLevel.Mica, WindowTransparencyLevel.AcrylicBlur] : [WindowTransparencyLevel.AcrylicBlur];
     
     public string AssetPath => UseAssetsPath && Directory.Exists(AssetsPath) ? AssetsPath : App.AssetsFolder.FullName;
     
     [JsonIgnore]
-    public string[] AudioDevices => []; // audio output device selection is Windows-only (DirectSound); inert on macOS
+    public DirectSoundDeviceInfo[] AudioDevices => Audio.Devices;
 
     [JsonIgnore]
     public EExportType[] AssetTypes => Enum.GetValues<EExportType>().Where(type => !type.IsDisabled && type.IsAssetType).ToArray();
@@ -114,6 +110,11 @@ public partial class ApplicationSettingsViewModel : SettingsViewModelBase
         if (!ReferenceEquals(this, AppSettings.Application)) return;
 
         Audio.NotifyVolumeChanged();
+    }
+
+    partial void OnMaxParallelIconLoadsChanged(int value)
+    {
+        AssetLoading.SetMaxParallelIconLoads(value);
     }
     
     partial void OnThemeChanged(EThemeType value)
