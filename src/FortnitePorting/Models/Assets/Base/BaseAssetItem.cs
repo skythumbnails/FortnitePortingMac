@@ -39,7 +39,7 @@ public abstract partial class BaseAssetItem : ObservableObject
             return this switch
             {
                 AssetItem assetItem => FilterExtensions.RegexFilter(assetItem.CreationData.DisplayName, filter)
-                                                    || FilterExtensions.RegexFilter(assetItem.CreationData.Object.Name, filter)
+                                                    || FilterExtensions.RegexFilter(assetItem.CreationData.ObjectName, filter)
                                                     || (assetItem.SetName is not null && FilterExtensions.RegexFilter(assetItem.SetName, filter))
                                                     || (assetItem.Series is not null && FilterExtensions.RegexFilter(assetItem.Series.DisplayName.Text, filter)),
                 CustomAssetItem customAssetItem => FilterExtensions.RegexFilter(customAssetItem.CreationData.DisplayName, filter),
@@ -50,7 +50,7 @@ public abstract partial class BaseAssetItem : ObservableObject
         return this switch
         {
             AssetItem assetItem => FilterExtensions.Filter(assetItem.CreationData.DisplayName, filter)
-                                   || FilterExtensions.Filter(assetItem.CreationData.Object.Name, filter)
+                                   || FilterExtensions.Filter(assetItem.CreationData.ObjectName, filter)
                                    || (assetItem.SetName is not null && FilterExtensions.Filter(assetItem.SetName, filter))
                                    || (assetItem.Series is not null && FilterExtensions.Filter(assetItem.Series.DisplayName.Text, filter)),
             CustomAssetItem customAssetItem => FilterExtensions.Filter(customAssetItem.CreationData.DisplayName, filter),
