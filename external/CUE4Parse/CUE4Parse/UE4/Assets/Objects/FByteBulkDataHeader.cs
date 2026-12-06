@@ -39,7 +39,7 @@ public readonly struct FByteBulkDataHeader
 
         // The bulk data map of the realm the export belongs to wins over the owner package's one.
         // An optional segment has its own map, so using the package's would resolve wrong entries.
-        var bulkDataMap = Ar.BulkDataMap ?? (Ar.Owner as IoPackage)?.BulkDataMap;
+        var bulkDataMap = Ar.BulkDataMap ?? (Ar.Owner as IoPackage)?.BulkDataLookupTable;
         if (bulkDataMap is { Length: > 0 })
         {
             var dataIndex = Ar.Read<int>();
@@ -81,7 +81,7 @@ public readonly struct FByteBulkDataHeader
 
         ElementCount = BulkDataFlags.HasFlag(BULKDATA_Size64Bit) ? (int) Ar.Read<long>() : Ar.Read<int>();
         SizeOnDisk = BulkDataFlags.HasFlag(BULKDATA_Size64Bit) ? (uint) Ar.Read<long>() : Ar.Read<uint>();
-        if (Ar.Game == GAME_RocketLeague && (int)Ar.LicenseeVer > 22)
+        if (Ar.Game == GAME_RocketLeague && Ar.LicenseeVer > 22)
         {
             if (BulkDataFlags.HasFlag(BULKDATA_PayloadAtEndOfFile))
             {

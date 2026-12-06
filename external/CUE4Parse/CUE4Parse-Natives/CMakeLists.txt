@@ -1,13 +1,16 @@
 cmake_minimum_required(VERSION 3.15)
 project(CUE4Parse-Natives CXX)
-if (CMAKE_CXX_COMPILER_ID MATCHES "AppleClang")
-    add_compile_options(-Wno-missing-template-arg-list-after-template-kw)
-endif()
 
 set(CMAKE_CXX_STANDARD 11)
 
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+if (EXISTS "${PROJECT_SOURCE_DIR}/Alembic/external/Alembic/CMakeLists.txt" AND EXISTS "${PROJECT_SOURCE_DIR}/Alembic/external/Imath/CMakeLists.txt")
+    set(WITH_ALEMBIC TRUE)
+    add_subdirectory(Alembic EXCLUDE_FROM_ALL)
+    list(APPEND SOURCES "${PROJECT_SOURCE_DIR}/Alembic/Groom.cpp")
 endif()
 
 if (EXISTS "${PROJECT_SOURCE_DIR}/ACL/external/acl/includes")
@@ -16,6 +19,10 @@ endif()
 
 if (EXISTS "${PROJECT_SOURCE_DIR}/Oodle/external/oodle2/core")
     set(WITH_Oodle 1)
+endif()
+
+if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.29 AND EXISTS "${PROJECT_SOURCE_DIR}/UsmapGen/external/UsmapGen/CMakeLists.txt")
+    set(WITH_USMAPGEN 1)
 endif()
 
 # ACL
@@ -37,7 +44,13 @@ set(SOURCES ${SOURCES} ${PROJECT_SOURCE_DIR}/Features.cpp)
 include_directories("${PROJECT_SOURCE_DIR}/common")
 
 add_library("${PROJECT_NAME}" SHARED ${SOURCES})
-set_target_properties("${PROJECT_NAME}" PROPERTIES PREFIX "")
+set_target_properties("${PROJECT_NAME}" PROPERTIES PREFIX "" DEBUG_POSTFIX "")
+
+if (WITH_ALEMBIC)
+    target_compile_definitions("${PROJECT_NAME}" PRIVATE WITH_ALEMBIC)
+    target_compile_features("${PROJECT_NAME}" PRIVATE cxx_std_20)
+    target_link_libraries("${PROJECT_NAME}" PRIVATE Alembic)
+endif()
 
 # Oodle
 if (WITH_Oodle)
@@ -51,6 +64,11 @@ if (WITH_Oodle)
     else() # Linux and other platforms
         target_link_options("${PROJECT_NAME}" PRIVATE "-Wl,--whole-archive" "$<TARGET_FILE:oodle2>" "-Wl,--no-whole-archive")
     endif()
+endif()
+
+if (WITH_USMAPGEN)
+    enable_language(C RC)
+    add_subdirectory(UsmapGen)
 endif()
 
 if (WIN32)
