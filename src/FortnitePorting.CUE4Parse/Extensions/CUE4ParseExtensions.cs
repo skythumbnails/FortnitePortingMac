@@ -207,10 +207,13 @@ public static class CUE4ParseExtensions
     {
         public T? GetItemOrDefault<T>(params string[] names)
         {
-            foreach (var data in structList)
+            foreach (var name in names)
             {
-                if (data.NonConstStruct is not null && data.NonConstStruct.TryGetValue(out T obj, names))
-                    return obj;
+                foreach (var data in structList)
+                {
+                    if (data.NonConstStruct is not null && data.NonConstStruct.TryGetValue(out T obj, name))
+                        return obj;
+                }
             }
 
             return default;
@@ -287,12 +290,15 @@ public static class CUE4ParseExtensions
             if (!propertyHolder.TryGetValue(out FInstancedStruct[] dataList, "DataList"))
                 return null;
 
-            foreach (var data in dataList)
+            foreach (var name in names)
             {
-                if (data.NonConstStruct is null) continue;
+                foreach (var data in dataList)
+                {
+                    if (data.NonConstStruct is null) continue;
 
-                var path = data.NonConstStruct.GetObjectPath(names);
-                if (path is not null) return path;
+                    var path = data.NonConstStruct.GetObjectPath(name);
+                    if (path is not null) return path;
+                }
             }
 
             return null;
@@ -329,8 +335,8 @@ public static class CUE4ParseExtensions
 
         public T GetEnumOrDefault<T>(string propertyName, T def = default) where T : unmanaged
         {
-            return propertyHolder.GetByteEnum<T>(propertyName)
-                   ?? propertyHolder.GetFNameEnum<T>(propertyName)
+            return propertyHolder.GetFNameEnum<T>(propertyName) 
+                   ?? propertyHolder.GetByteEnum<T>(propertyName)
                    ?? propertyHolder.GetOrDefault(propertyName, def);
         }
     }

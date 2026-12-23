@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.Linq;
 using System.Reactive;
 using System.Reactive.Linq;
@@ -52,7 +51,7 @@ public partial class AssetLoader : ObservableObject
     public readonly ConcurrentBag<BaseAssetItem> AssetBag = [];
     public readonly ReadOnlyObservableCollection<BaseAssetItem> Filtered;
     public SourceCache<BaseAssetItem, Guid> Source = new(asset => asset.Id);
-    public readonly ConcurrentBag<string> FilteredAssetBag = [];
+    public readonly ConcurrentDictionary<string, byte> FilteredAssetBag = [];
     public readonly ConcurrentDictionary<string, ConcurrentBag<string>> StyleDictionary = [];
 
     private List<FPartialAssetData> AssetDatas;
@@ -119,7 +118,7 @@ public partial class AssetLoader : ObservableObject
     [ObservableProperty] private ObservableCollection<FilterItem> _activeFilters = [];
     public List<FilterCategory> FilterCategories { get; } =
     [
-        new("APPLICATION")
+        new("Application")
         {
             Filters = 
             [
@@ -127,7 +126,7 @@ public partial class AssetLoader : ObservableObject
                 new FilterItem("Hidden Items", asset => asset.CreationData.IsHidden)
             ]
         },
-        new("COSMETIC")
+        new("Cosmetic")
         {
             Filters = 
             [
@@ -148,7 +147,7 @@ public partial class AssetLoader : ObservableObject
                 EExportType.LoadingScreen
             ]
         },
-        new("EMOTE")
+        new("Emote")
         {
             Filters = 
             [
@@ -160,14 +159,14 @@ public partial class AssetLoader : ObservableObject
                 EExportType.Emote
             ]
         },
-        new("GAME")
+        new("Game")
         {
             Filters = 
             [
-                new FilterItem("Battle Royale", asset => !(asset.CreationData.GameplayTags.ContainsAny("CampaignHero", "SaveTheWorld")
-                                                         || (asset.CreationData.ObjectPath ?? "").Contains("SaveTheWorld", StringComparison.OrdinalIgnoreCase))),
-                new FilterItem("Save The World", asset => asset.CreationData.GameplayTags.ContainsAny("CampaignHero", "SaveTheWorld")
-                                                           || (asset.CreationData.ObjectPath ?? "").Contains("SaveTheWorld", StringComparison.OrdinalIgnoreCase))
+                new FilterItem("Battle Royale", asset => !(asset.CreationData.GameplayTags.ContainsAny("CampaignHero", "SaveTheWorld") 
+                                                         || asset.CreationData.Object.GetPathName().Contains("SaveTheWorld", StringComparison.OrdinalIgnoreCase))),
+                new FilterItem("Save The World", asset => asset.CreationData.GameplayTags.ContainsAny("CampaignHero", "SaveTheWorld") 
+                                                           || asset.CreationData.Object.GetPathName().Contains("SaveTheWorld", StringComparison.OrdinalIgnoreCase))
             ],
             AllowedTypes = 
             [
@@ -182,7 +181,7 @@ public partial class AssetLoader : ObservableObject
                 EExportType.Trap
             ]
         },
-        new("CREATIVE")
+        new("Creative")
         {
             Filters = 
             [
@@ -195,12 +194,12 @@ public partial class AssetLoader : ObservableObject
                EExportType.Prefab
             ]
         },
-        new("ITEM")
+        new("Item")
         {
             Filters = 
             [
                 new FilterItem("Weapons", asset => asset.CreationData.GameplayTags.ContainsAny("Weapon")),
-                new FilterItem("Gadgets", asset => asset.CreationData.ObjectClassName.Equals("AthenaGadgetItemDefinition", StringComparison.OrdinalIgnoreCase)),
+                new FilterItem("Gadgets", asset => asset.CreationData.Object.ExportType.Equals("AthenaGadgetItemDefinition", StringComparison.OrdinalIgnoreCase)),
                 new FilterItem("Melee", asset => asset.CreationData.GameplayTags.ContainsAny("Melee")),
                 new FilterItem("Consumables", asset => asset.CreationData.GameplayTags.ContainsAny("Consume")),
                 new FilterItem("Lego", asset => asset.CreationData.GameplayTags.ContainsAny("Juno")),
@@ -208,6 +207,19 @@ public partial class AssetLoader : ObservableObject
             AllowedTypes = 
             [
                 EExportType.Item
+            ]
+        },
+        new("Builds")
+        {
+            Filters = 
+            [
+                new FilterItem("Level 1", asset => asset.CreationData.DisplayName.Contains("L1")),
+                new FilterItem("Level 2", asset => asset.CreationData.DisplayName.Contains("L2")),
+                new FilterItem("Level 3", asset => asset.CreationData.DisplayName.Contains("L3"))
+            ],
+            AllowedTypes = 
+            [
+                EExportType.Build
             ]
         }
     ];
@@ -269,9 +281,11 @@ public partial class AssetLoader : ObservableObject
         var manuallyDefinedAssets = ManuallyDefinedAssetsFactory?.Invoke() ?? [];
         TotalAssets = AssetDatas.Count + manuallyDefinedAssets.Length + CustomAssets.Length;
 
-        // (half the cores, 2 to 6: a tab read 2 at a time while the file lookups all queued on one lock; with that
-        // gone, 4 listed 3,510 outfits in 5 s where 2 took 7.5 and 8 was no faster on a 10-core M-series)
-        await Parallel.ForEachAsync(AssetDatas, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 6) },
+        var maxParallelLoads = Math.Max(2, Environment.ProcessorCount / 2);
+        var progressUpdateInterval = Math.Max(1, TotalAssets / 500);
+        var parallelLoaded = 0;
+
+        await Parallel.ForEachAsync(AssetDatas, new ParallelOptions { MaxDegreeOfParallelism = maxParallelLoads },
             async (asset, ct) =>
             {
                 if (token.IsCancellationRequested) return;
@@ -285,8 +299,12 @@ public partial class AssetLoader : ObservableObject
                     Log.Error("{0}", e);
                 }
 
-                LoadedAssets++;
+                var loadedCount = Interlocked.Increment(ref parallelLoaded);
+                if (loadedCount % progressUpdateInterval == 0)
+                    LoadedAssets = loadedCount;
             });
+
+        LoadedAssets = parallelLoaded;
 
         foreach (var manualAsset in manuallyDefinedAssets)
         {
@@ -328,12 +346,6 @@ public partial class AssetLoader : ObservableObject
         FinishedLoading = true;
 
         AssetDatas.Clear();
-
-        // A tab load allocates in one big burst (thousands of package parses) then idles. Force a
-        // compacting collection so the transient garbage — and the large object heap — is handed
-        // back to the OS now instead of ratcheting the footprint up with every opened tab.
-        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     private async Task LoadAsset(FPartialAssetData data)
@@ -357,13 +369,7 @@ public partial class AssetLoader : ObservableObject
         var lowResIconPath = LowResIconHandler(asset);
         var highResIconPath = HighResIconHandler(asset);
         if (lowResIconPath is null && highResIconPath is null)
-        {
-            // Icon resolution walks imports (hero definition + preview texture packages) that may
-            // stream over the network; log instead of failing silently so chunk/auth problems are
-            // visible rather than presenting as unexplained placeholder icons.
-            Log.Warning("No icon resolved for {AssetName} ({AssetType}); using placeholder icon", asset.Name, Type.Description);
             lowResIconPath = PlaceholderIconPath;
-        }
         
         var args = new AssetItemCreationArgs
         {

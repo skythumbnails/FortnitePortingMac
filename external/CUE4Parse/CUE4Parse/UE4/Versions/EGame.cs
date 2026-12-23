@@ -131,6 +131,7 @@ public enum EGame : uint
         GAME_eFootball = GAME_UE4_26 + 29,
         GAME_ArenaBreakoutMobile = GAME_UE4_26 + 30,
         GAME_ValorantSource = GAME_UE4_26 + 31,
+        GAME_PUBGNewState = GAME_UE4_26 + 32,
     GAME_UE4_27 = GameUtils.GameUe4Base + (27 << 16),
         GAME_Splitgate = GAME_UE4_27 + 1,
         GAME_HYENAS = GAME_UE4_27 + 2,
@@ -290,6 +291,7 @@ public enum EGame : uint
         GAME_ConanExilesEnhanced = GAME_UE5_8 + 1,
         GAME_ARKSurvivalAscended = GAME_UE5_8 + 2,
         GAME_MisaOnline = GAME_UE5_8 + 3,
+        GAME_CinderCity = GAME_UE5_8 + 4,
     GAME_UE5_9 = GameUtils.GameUe5Base + (9 << 16),
 
     GAME_UE5_LATEST = GAME_UE5_9,

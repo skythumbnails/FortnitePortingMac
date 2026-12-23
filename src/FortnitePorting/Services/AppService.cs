@@ -22,11 +22,13 @@ using FortnitePorting.Models.Leaderboard;
 using FortnitePorting.ViewModels;
 using FortnitePorting.Views;
 using FortnitePorting.Windows;
+using Microsoft.Win32;
 using RestSharp;
+using Serilog;
 
 namespace FortnitePorting.Services;
 
-public class AppService : IService
+public class AppService(UpdateService updates) : IService
 {
     public IClassicDesktopStyleApplicationLifetime Lifetime;
     public IStorageProvider StorageProvider => Lifetime.MainWindow!.StorageProvider;
@@ -48,28 +50,70 @@ public class AppService : IService
     public void InitializeDesktop(IClassicDesktopStyleApplicationLifetime desktop)
     {
         Lifetime = desktop;
+        Lifetime.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        Lifetime.Exit += OnAppExit;
+        
         Initialize();
+        TaskService.Run(StartAsync);
     }
 
     public void Initialize()
     {
         AppSettings.Load();
         AssetLoading.SetMaxParallelIconLoads(AppSettings.Application.MaxParallelIconLoads);
-        
         Info.CreateLogger();
-        Dependencies.Ensure();
-
         DataFolder.Create();
+    }
+
+    private async Task StartAsync()
+    {
+        var hasUpdate = !Globals.IsDevBuild && await TryCheckForUpdateAsync();
+        await TaskService.RunDispatcherAsync(() =>
+        {
+            if (hasUpdate)
+                ShowUpdateWindow();
+            else
+                ShowMainWindow();
+        });
+    }
+
+    private async Task<bool> TryCheckForUpdateAsync()
+    {
+        try
+        {
+            return await updates.CheckForUpdateAsync();
+        }
+        catch (Exception exception)
+        {
+            Log.Error(exception, "Update check failed");
+            return false;
+        }
+    }
+
+    public void ShowMainWindow()
+    {
+        if (Lifetime.MainWindow is AppWindow)
+            return;
+
+        Dependencies.Ensure();
         AssetsFolder.Create();
         PluginsFolder.Create();
-
         RegisterUrlScheme();
 
-        Lifetime.Startup += OnAppStart;
-        Lifetime.Exit += OnAppExit;
-        Lifetime.MainWindow = new AppWindow();
+        var window = new AppWindow();
+        Lifetime.MainWindow = window;
+        Lifetime.ShutdownMode = ShutdownMode.OnLastWindowClose;
+        window.Show();
+
+        Start(Lifetime.Args ?? []);
     }
-    
+
+    private void ShowUpdateWindow()
+    {
+        var window = new UpdateWindow();
+        Lifetime.MainWindow = window;
+        window.Show();
+    }
     
     public async Task ReloadInstallationAsync()
     {
@@ -179,9 +223,13 @@ public class AppService : IService
                     if (UEParse.Provider is not null)
                         filePath = UEParse.Provider.FixPath(filePath);
 
-                    Navigation.App.Open<FilesView>();
-                    FilesVM.JumpTo(filePath);
-                    AppWM.Window.BringToTop();
+                    Navigation.CreateBuilder<FilesView>()
+                        .OnReady<FilesViewModel>(files =>
+                        {
+                            files.JumpTo(filePath);
+                            AppWM.Window.BringToTop();
+                        })
+                        .Open();
                     break;
                 }
                 case var _ when path.StartsWith("route"):
@@ -194,7 +242,7 @@ public class AppService : IService
         });
     }
 
-    private void OnAppStart(object? sender, ControlledApplicationLifetimeStartupEventArgs e)
+    private void Start(string[] args)
     {
         if (AppSettings.Account.UseDiscordRichPresence)
             Discord.Initialize();
@@ -202,30 +250,19 @@ public class AppService : IService
         TaskService.Run(AppWM.Initialize);
 
         if (AppSettings.Installation is { FinishedSetup: true, CurrentProfile: null })
-        {
             AppSettings.Installation.Profiles.FirstOrDefault()?.IsSelected = true;
-        }
 
         if (AppSettings.Plugin.Blender.DefaultInstallation is null && AppSettings.Plugin.Blender.Installations.Count > 0)
-        {
             AppSettings.Plugin.Blender.Installations[0].IsDefault = true;
-        }
-        
-        if (AppSettings.Plugin.Blender.AutomaticallySync && Dependencies.FinishedEnsuring)
-        {
-            TaskService.Run(async () => await AppSettings.Plugin.Blender.SyncInstallations(verbose: false));
-        }
-        
-        if (AppSettings.Installation.FinishedSetup)
-        {
-            Navigation.App.Open<HomeView>();
-        }
 
-        if (e.Args is { Length: > 0 } args
-            && args[0].StartsWith($"{SCHEME_NAME}://", StringComparison.OrdinalIgnoreCase))
-        {
+        if (AppSettings.Plugin.Blender.AutomaticallySync && Dependencies.FinishedEnsuring)
+            TaskService.Run(async () => await AppSettings.Plugin.Blender.SyncInstallations(verbose: false));
+
+        if (AppSettings.Installation.FinishedSetup)
+            Navigation.CreateBuilder<HomeView>().Open();
+
+        if (args is { Length: > 0 } && args[0].StartsWith($"{SCHEME_NAME}://", StringComparison.OrdinalIgnoreCase))
             HandleUrlScheme(args[0]);
-        }
     }
 
     private void OnAppExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
@@ -249,14 +286,11 @@ public class AppService : IService
 
     private void RegisterUrlScheme()
     {
-        if (OperatingSystem.IsMacOS()) return;
-
-#if WINDOWS
         try
         {
             var applicationPath = Environment.ProcessPath;
 
-            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey($@"Software\Classes\{SCHEME_NAME}");
+            using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{SCHEME_NAME}");
             key.SetValue("", $"URL:{SCHEME_NAME} Protocol");
             key.SetValue("URL Protocol", "");
                 
@@ -267,19 +301,10 @@ public class AppService : IService
         {
             Info.Message("URL Scheme", "Failed to register URL scheme, authentication will not work", InfoBarSeverity.Error, closeTime: 5);
         }
-#endif
     }
-
+    
     public void Launch(string location, bool shellExecute = true)
     {
-        // macOS: an app's own binary (Blender.app/Contents/MacOS/Blender) started directly runs as our child process
-        // and borrows our privacy permissions; LaunchServices opens the .app on its own, the way the Dock does
-        if (OperatingSystem.IsMacOS() && location.IndexOf(".app/Contents/MacOS/", StringComparison.OrdinalIgnoreCase) is var bundleEnd and >= 0)
-        {
-            Process.Start("open", [location[..(bundleEnd + ".app".Length)]]);
-            return;
-        }
-
         Process.Start(new ProcessStartInfo { FileName = location, UseShellExecute = shellExecute });
     }
 
@@ -317,10 +342,8 @@ public class AppService : IService
     
     public void LaunchSelected(string location)
     {
-        if (OperatingSystem.IsWindows())
-            Process.Start("explorer", $"/select, \"{location}\"");
-        else if (OperatingSystem.IsMacOS())
-            Process.Start("open", $"-R \"{location}\"");
+        var argument = "/select, \"" + location +"\"";
+        Process.Start("explorer", argument);
     }
     
     public async Task<string?> BrowseFolderDialog(string startLocation = "")

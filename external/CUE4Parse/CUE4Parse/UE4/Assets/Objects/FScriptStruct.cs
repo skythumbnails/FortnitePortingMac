@@ -14,7 +14,7 @@ using CUE4Parse.GameTypes.NetEase.MAR.Objects;
 using CUE4Parse.GameTypes.NMZ.Assets;
 using CUE4Parse.GameTypes.OtherGames.Objects;
 using CUE4Parse.GameTypes.OuterWorlds2.Objects;
-using CUE4Parse.GameTypes.PUBG.Assets.Objects;
+using CUE4Parse.GameTypes.Krafton.PUBG.Assets.Objects;
 using CUE4Parse.GameTypes.Tencent.RocoKingdomWorld.Assets.Objects;
 using CUE4Parse.GameTypes.SG2.Objects;
 using CUE4Parse.GameTypes.SMG.UE4.Assets.Objects;
@@ -55,6 +55,7 @@ using CUE4Parse.UE4.Objects.MovieScene;
 using CUE4Parse.UE4.Objects.MovieScene.Evaluation;
 using CUE4Parse.UE4.Objects.Niagara;
 using CUE4Parse.UE4.Objects.PCG;
+using CUE4Parse.UE4.Objects.RelativeBodyAnimInfo;
 using CUE4Parse.UE4.Objects.RenderCore;
 using CUE4Parse.UE4.Objects.StateTree;
 using CUE4Parse.UE4.Objects.StructUtils;
@@ -177,6 +178,7 @@ public class FScriptStruct
             "SoftObjectPath" => type == ReadType.ZERO ? new FSoftObjectPath() : new FSoftObjectPath(Ar),
             "Timespan" => type == ReadType.ZERO ? new FDateTime() : Ar.Read<FDateTime>(),
             "Transform3f" => type == ReadType.ZERO ? new FTransform() : Ar.Read<FTransform>(),
+            "Transform3d" => type == ReadType.ZERO ? new FTransform() : new FTransform(Ar),
             "TwoVectors" => type == ReadType.ZERO ? new FTwoVectors() : new FTwoVectors(Ar),
             "TypedParameter" => new FTypedParameter(Ar),
             "UniqueNetIdRepl" => new FUniqueNetIdRepl(Ar),
@@ -221,6 +223,9 @@ public class FScriptStruct
             "ManagedArrayCollection" when FFortniteMainBranchObjectVersion.Get(Ar) >= FFortniteMainBranchObjectVersion.Type.AddManagedArrayCollectionPropertySerialization=> type == ReadType.ZERO ? new FManagedArrayCollection() : new FManagedArrayCollection(new(Ar)),
             "GroomDataflowSettings" => new FGroomDataflowSettings(Ar),
             "PCGSourceDataContainer" => new FPCGSourceDataContainer(Ar),
+            "RelativeBodyAnnotationRef" => type == ReadType.ZERO ? new FRelativeBodyAnnotationRef() : new FRelativeBodyAnnotationRef(Ar),
+            "RelativeBodyGraphData" => type == ReadType.ZERO ? new FRelativeBodyGraphData() : FRelativeBodyAnimAttributesCustomVersion.Get(Ar) < FRelativeBodyAnimAttributesCustomVersion.Type.CompactBinarySerialization ? new FStructFallback(Ar, "RelativeBodyGraphData") : new FRelativeBodyGraphData(Ar),
+            "RelativeBodyFrameData" => type == ReadType.ZERO ? new FRelativeBodyFrameData() : FRelativeBodyAnimAttributesCustomVersion.Get(Ar) < FRelativeBodyAnimAttributesCustomVersion.Type.CompactBinarySerialization ? new FStructFallback(Ar, "RelativeBodyFrameData") : new FRelativeBodyFrameData(Ar),
 
             // Custom struct types for simple structs in tagged TMap
             "UInt32Property" => type == ReadType.ZERO ? new FRawUIntStruct() : Ar.Read<FRawUIntStruct>(),
