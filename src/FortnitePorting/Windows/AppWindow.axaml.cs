@@ -1,4 +1,5 @@
 using System;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -22,9 +23,9 @@ public partial class AppWindow : WindowBase<AppWindowModel>
 
         InitializeComponent();
         DataContext = WindowModel;
-        
+
         Navigation.App.Initialize(Sidebar, ContentFrame);
-        
+
         KeyDownEvent.AddClassHandler<TopLevel>((sender, args) => BlackHole.HandleKey(args.Key), handledEventsToo: true);
         AddHandler(KeyDownEvent, OnGlobalKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
 
@@ -32,11 +33,22 @@ public partial class AppWindow : WindowBase<AppWindowModel>
         {
             TaskService.RunDispatcher(async () => await LevelUpOverlay.ShowLevelUp(level));
         };
+
+        // Hide the custom Windows-style minimize/maximize/close buttons on macOS — the native
+        // traffic-light controls are enabled by WindowBase.OnInitialized. Also push the sidebar
+        // header down so the FP logo / "Fortnite Porting" title clear the native traffic lights
+        // that sit in the top-left of the extended title bar.
+        if (OperatingSystem.IsMacOS())
+        {
+            WindowsChromeButtons.IsVisible = false;
+            SidebarHeader.Margin = new Thickness(0, 28, 0, 0);
+            CommandPaletteShortcut.Text = "⌘K";
+        }
     }
 
     private void OnGlobalKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e is not { Key: Key.K, KeyModifiers: KeyModifiers.Control })
+        if (e is not { Key: Key.K, KeyModifiers: KeyModifiers.Control or KeyModifiers.Meta }) // (Meta: Cmd+K on macOS)
             return;
 
         if (!AppSettings.Installation.FinishedSetup)
