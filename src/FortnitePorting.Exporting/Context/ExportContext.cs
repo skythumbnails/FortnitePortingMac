@@ -237,24 +237,16 @@ public partial class ExportContext
             }
             case USoundWave soundWave:
             {
-                var wavPath = Path.ChangeExtension(path, "wav");
-                if (!SoundExtensions.TrySaveSoundToPath(soundWave, wavPath, Meta.Provider.BinkaDecoderFile, Meta.Provider.RadaDecoderFile, Meta.Provider.VgmStreamFile))
+                try
                 {
-                    throw new Exception($"Failed to export sound '{soundWave.Name}' at {path}");
+                    ExportSound(soundWave, path);
+                }
+                catch (Exception e)
+                {
+                    Meta.FailedSounds.TryAdd(soundWave.Name, e.Message);
+                    throw;
                 }
 
-                if (Meta.Settings.SoundFormat is not ESoundFormat.WAV)
-                {
-                    var extension = Path.GetExtension(path)[1..];
-                    
-                    FFMpegArguments.FromFileInput(wavPath)
-                        .OutputToFile(path, true, options => options.ForceFormat(extension))
-                        .ProcessSynchronously();
-                        
-                    File.Delete(wavPath);
-                }
-
-                
                 break;
             }
             case ALandscapeProxy landscapeProxy:
@@ -273,6 +265,18 @@ public partial class ExportContext
                 break;
             }
         }
+    }
+
+    private void ExportSound(USoundWave soundWave, string path)
+    {
+        var wavPath = Path.ChangeExtension(path, "wav");
+        if (!SoundExtensions.TrySaveSoundToPath(soundWave, wavPath, Meta.Provider.BinkaDecoderFile, Meta.Provider.RadaDecoderFile, Meta.Provider.VgmStreamFile))
+            throw new Exception($"Failed to decode sound '{soundWave.Name}'");
+
+        if (Meta.Settings.SoundFormat is ESoundFormat.WAV) return;
+
+        AudioEncoder.EncodeAsync(wavPath, path).GetAwaiter().GetResult();
+        File.Delete(wavPath);
     }
 
     private IMeshExportFormat CreateMeshFormat() => FileExportOptions.MeshFormat switch

@@ -26,7 +26,7 @@ public abstract partial class BaseStyleData : ObservableObject
     [RelayCommand]
     public virtual async Task CopyIcon()
     {
-        await AvaloniaClipboard.SetImageAsync(StyleDisplayImage);
+        await AvaloniaClipboard.CopyImageAsync(StyleDisplayImage);
     }
     
     [RelayCommand]

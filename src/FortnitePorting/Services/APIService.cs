@@ -16,6 +16,7 @@ public class APIService : IService
     public readonly FortnitePortingAPI FortnitePorting;
     public readonly EpicGamesAPI EpicGames;
     public readonly FortniteGGApi FortniteGG;
+    public readonly GitHubAPI GitHub;
     
     public APIService()
     {
@@ -35,6 +36,7 @@ public class APIService : IService
         FortnitePorting = new FortnitePortingAPI(fpClient);
         EpicGames = new EpicGamesAPI(_client);
         FortniteGG = new FortniteGGApi(_client);
+        GitHub = new GitHubAPI(_client);
     }
 
     protected readonly RestClient _client;

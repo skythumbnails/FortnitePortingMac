@@ -13,7 +13,7 @@ public class UpdateService(APIService api) : IService
 
     // Win32 ERROR_CANCELLED — user declined the UAC elevation prompt.
     private const int ElevationCancelled = 1223;
-    private const string StagedExecutableName = "FortnitePorting.exe";
+    private static readonly string StagedExecutableName = OperatingSystem.IsMacOS() ? "FortnitePorting.dmg" : "FortnitePorting.exe";
     private const string DownloadFailedMessage = "The update could not be downloaded.";
 
     public RepositoryVersion? Pending { get; private set; }
@@ -24,8 +24,10 @@ public class UpdateService(APIService api) : IService
     {
         Pending = null;
 
-        var repository = await api.FortnitePorting.Repository();
-        var newest = repository?.Versions.MaxBy(version => version.UploadTime);
+        // macOS: upstream's feed only has Windows executables, the Mac builds are releases on GitHub
+        var newest = OperatingSystem.IsMacOS()
+            ? await api.GitHub.LatestMacVersion()
+            : (await api.FortnitePorting.Repository())?.Versions.MaxBy(version => version.UploadTime);
         if (newest is null || newest.Version <= Globals.Version)
             return false;
 
@@ -43,6 +45,9 @@ public class UpdateService(APIService api) : IService
 
         try
         {
+            if (OperatingSystem.IsMacOS() && await MacUpdater.FindObstacleAsync() is { } obstacle)
+                return new UpdateDownloadResult { Error = obstacle };
+
             var downloaded = await api.DownloadFileAsync(
                 Pending!.ExecutableURL,
                 partialPath,
@@ -56,7 +61,15 @@ public class UpdateService(APIService api) : IService
             }
 
             File.Move(partialPath, stagedPath, overwrite: true);
+            if (OperatingSystem.IsMacOS())
+                stagedPath = await StageMacAsync(stagedPath, cancellationToken);
+
             return new UpdateDownloadResult { StagedPath = stagedPath };
+        }
+        catch (UpdateException exception)
+        {
+            Log.Error("Update {Version} was not installed: {Reason}", Pending!.Version.GetDisplayString(), exception.Message);
+            return new UpdateDownloadResult { Error = exception.Message };
         }
         catch (OperationCanceledException)
         {
@@ -71,8 +84,25 @@ public class UpdateService(APIService api) : IService
         }
     }
 
+    private async Task<string> StageMacAsync(string image, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await MacUpdater.StageAsync(image, Pending!, cancellationToken);
+        }
+        finally
+        {
+            FileSystemExtensions.TryDeleteFile(image);
+        }
+    }
+
     public EUpdateLaunchResult TryLaunchUpdater(string stagedPath)
     {
+        if (OperatingSystem.IsMacOS())
+            return MacUpdater.TryStartSwap(stagedPath, Path.Combine(UpdatesDirectory, "updater.log"))
+                ? EUpdateLaunchResult.Launched
+                : EUpdateLaunchResult.Failed;
+
         if (Environment.ProcessPath is not { } target)
             return EUpdateLaunchResult.Failed;
 

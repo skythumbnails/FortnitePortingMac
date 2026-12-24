@@ -30,17 +30,15 @@ public static class SoundExtensions
         switch (format.ToLower())
         {
             case "adpcm":
-                SaveADPCMAsWav(data, path, vgmStream);
-                break;
+                return SaveADPCMAsWav(data, path, vgmStream);
             case "binka":
-                SaveBinkaAsWav(data, path, binkaDecoder);
-                break;
+                return SaveBinkaAsWav(data, path, binkaDecoder);
             case "rada":
-                SaveRadaAsWav(data, path, radaDecoder);
-                break;
+                return SaveRadaAsWav(data, path, radaDecoder);
+            default:
+                Log.Error("Sound {Name} is in the format {Format}, which has no decoder", soundWave.Name, format);
+                return false;
         }
-
-        return true;
     }
 
     public static bool TrySaveSoundToPath(USoundWave soundWave, string path, out Stream stream,
@@ -86,38 +84,72 @@ public static class SoundExtensions
         return false;
     }
 
-    private static void RunDecoderProcess(byte[] data, string outPath, string extension, FileInfo? decoder, string argumentsFormat)
+    // True only when the decoder wrote a sound. Nothing it left behind survives a failure: the callers take an
+    // existing file for a finished one.
+    private static bool RunDecoderProcess(byte[] data, string outPath, string extension, FileInfo? decoder, string argumentsFormat)
     {
-        if (decoder is null) return;
-        var tempPath = Path.ChangeExtension(outPath, extension);
-        File.WriteAllBytes(tempPath, data);
-
-        using (var process = new Process())
+        decoder?.Refresh();
+        if (decoder is not { Exists: true })
         {
+            Log.Error("The {Extension} sound decoder is missing: {Decoder}", extension, decoder?.FullName);
+            return false;
+        }
+
+        var tempPath = Path.ChangeExtension(outPath, extension);
+        var succeeded = false;
+        try
+        {
+            File.WriteAllBytes(tempPath, data);
+            FileSystemExtensions.TryDeleteFile(outPath);
+
+            using var process = new Process();
             process.StartInfo = new ProcessStartInfo
             {
                 FileName = decoder.FullName,
                 Arguments = string.Format(argumentsFormat, tempPath, outPath),
                 UseShellExecute = false,
-                CreateNoWindow = true
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
             };
 
             process.Start();
-            
-            if (!process.WaitForExit(DecoderTimeout))
-                process.Kill(entireProcessTree: true);
-        }
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
 
-        FileSystemExtensions.TryDeleteFile(tempPath);
+            if (!process.WaitForExit(DecoderTimeout))
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit();
+                Log.Error("Decoding {Path} took longer than {Seconds} seconds", outPath, DecoderTimeout / 1000);
+                return false;
+            }
+
+            succeeded = process.ExitCode == 0 && new FileInfo(outPath) is { Exists: true, Length: > 44 };
+            if (!succeeded)
+                Log.Error("Failed to decode {Path} (exit code {Code}): {Message}", outPath, process.ExitCode, $"{error.Result} {output.Result}".Trim());
+
+            return succeeded;
+        }
+        catch (Exception exception)
+        {
+            Log.Error(exception, "Failed to run the {Extension} sound decoder", extension);
+            return false;
+        }
+        finally
+        {
+            FileSystemExtensions.TryDeleteFile(tempPath);
+            if (!succeeded) FileSystemExtensions.TryDeleteFile(outPath);
+        }
     }
 
-    public static void SaveBinkaAsWav(byte[] data, string outPath, FileInfo? binkaDecoder = null)
+    public static bool SaveBinkaAsWav(byte[] data, string outPath, FileInfo? binkaDecoder = null)
         => RunDecoderProcess(data, outPath, "binka", binkaDecoder, "-i \"{0}\" -o \"{1}\"");
 
-    public static void SaveRadaAsWav(byte[] data, string outPath, FileInfo? radaDecoder = null)
+    public static bool SaveRadaAsWav(byte[] data, string outPath, FileInfo? radaDecoder = null)
         => RunDecoderProcess(data, outPath, "rada", radaDecoder, "-i \"{0}\" -o \"{1}\"");
 
-    public static void SaveADPCMAsWav(byte[] data, string outPath, FileInfo? vgmStream = null)
+    public static bool SaveADPCMAsWav(byte[] data, string outPath, FileInfo? vgmStream = null)
         => RunDecoderProcess(data, outPath, "adpcm", vgmStream, "-o \"{1}\" \"{0}\"");
 
     extension(USoundCue root)

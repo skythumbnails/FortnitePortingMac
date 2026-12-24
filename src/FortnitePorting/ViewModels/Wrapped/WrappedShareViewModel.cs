@@ -142,9 +142,7 @@ public partial class WrappedShareViewModel : ViewModelBase
 
         if (RecapCardBitmap is null) return;
 
-        using var clipboard = new AvaloniaClipboardHandle();
-        await clipboard.OpenAsync();
-        clipboard.SetImage(RecapCardBitmap);
+        await AvaloniaClipboard.CopyImageAsync(RecapCardBitmap);
         _info.Message("Clipboard", "Copied recap image to the clipboard!");
     }
 }

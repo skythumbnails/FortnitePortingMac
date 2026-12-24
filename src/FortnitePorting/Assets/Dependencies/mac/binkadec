@@ -1,0 +1,3 @@
+#!/bin/sh
+# binkadec -i input.binka -o output.wav : Bink Audio on macOS, decoded by vgmstream
+exec "$(dirname "$0")/../vgmstream/vgmstream-cli" -o "$4" "$2"

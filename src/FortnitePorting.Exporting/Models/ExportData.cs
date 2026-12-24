@@ -29,6 +29,7 @@ public class ExportDataMeta : IDisposable
 
     [JsonIgnore] public CancellationToken CancellationToken => _cancellationSource.Token;
     [JsonIgnore] public ConcurrentDictionary<string, byte> ExportedFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+    [JsonIgnore] public ConcurrentDictionary<string, string> FailedSounds { get; } = new(StringComparer.OrdinalIgnoreCase); // name, reason
 
     public event ExportProgressUpdate UpdateProgress;
 

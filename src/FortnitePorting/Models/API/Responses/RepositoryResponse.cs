@@ -17,4 +17,5 @@ public class RepositoryVersion
     public FPVersion Version { get; set; }
     public string ExecutableURL { get; set; }
     public DateTime UploadTime { get; set; }
+    public string? Digest { get; set; }
 }

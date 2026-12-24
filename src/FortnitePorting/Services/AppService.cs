@@ -22,7 +22,6 @@ using FortnitePorting.Models.Leaderboard;
 using FortnitePorting.ViewModels;
 using FortnitePorting.Views;
 using FortnitePorting.Windows;
-using Microsoft.Win32;
 using RestSharp;
 using Serilog;
 
@@ -67,13 +66,20 @@ public class AppService(UpdateService updates) : IService
 
     private async Task StartAsync()
     {
-        var hasUpdate = !Globals.IsDevBuild && await TryCheckForUpdateAsync();
+        // macOS: only an app can be replaced, not a build started from its output folder
+        var updateFailed = Lifetime.Args?.Contains(MacUpdater.UPDATE_FAILED_ARGUMENT) is true;
+        var canUpdate = OperatingSystem.IsWindows() || MacUpdater.BundlePath is not null && !updateFailed;
+        var hasUpdate = canUpdate && !Globals.IsDevBuild && await TryCheckForUpdateAsync();
         await TaskService.RunDispatcherAsync(() =>
         {
             if (hasUpdate)
                 ShowUpdateWindow();
             else
                 ShowMainWindow();
+
+            if (updateFailed)
+                Info.Message("Update Failed", "The new version could not be installed, so this one is still here. You can get it from GitHub.",
+                    InfoBarSeverity.Warning, autoClose: false, useButton: true, buttonTitle: "Open GitHub", buttonCommand: () => Launch(MacUpdater.RELEASES_URL));
         });
     }
 
@@ -291,11 +297,14 @@ public class AppService(UpdateService updates) : IService
 
     private void RegisterUrlScheme()
     {
+        if (OperatingSystem.IsMacOS()) return;
+
+#if WINDOWS
         try
         {
             var applicationPath = Environment.ProcessPath;
 
-            using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{SCHEME_NAME}");
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey($@"Software\Classes\{SCHEME_NAME}");
             key.SetValue("", $"URL:{SCHEME_NAME} Protocol");
             key.SetValue("URL Protocol", "");
                 
@@ -306,10 +315,19 @@ public class AppService(UpdateService updates) : IService
         {
             Info.Message("URL Scheme", "Failed to register URL scheme, authentication will not work", InfoBarSeverity.Error, closeTime: 5);
         }
+#endif
     }
-    
+
     public void Launch(string location, bool shellExecute = true)
     {
+        // macOS: an app's own binary (Blender.app/Contents/MacOS/Blender) started directly runs as our child process
+        // and borrows our privacy permissions; LaunchServices opens the .app on its own, the way the Dock does
+        if (OperatingSystem.IsMacOS() && location.IndexOf(".app/Contents/MacOS/", StringComparison.OrdinalIgnoreCase) is var bundleEnd and >= 0)
+        {
+            Process.Start("open", [location[..(bundleEnd + ".app".Length)]]);
+            return;
+        }
+
         Process.Start(new ProcessStartInfo { FileName = location, UseShellExecute = shellExecute });
     }
 
@@ -347,8 +365,10 @@ public class AppService(UpdateService updates) : IService
     
     public void LaunchSelected(string location)
     {
-        var argument = "/select, \"" + location +"\"";
-        Process.Start("explorer", argument);
+        if (OperatingSystem.IsWindows())
+            Process.Start("explorer", $"/select, \"{location}\"");
+        else if (OperatingSystem.IsMacOS())
+            Process.Start("open", $"-R \"{location}\"");
     }
     
     public async Task<string?> BrowseFolderDialog(string startLocation = "")

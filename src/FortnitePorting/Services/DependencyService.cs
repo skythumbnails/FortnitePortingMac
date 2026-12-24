@@ -10,9 +10,17 @@ public class DependencyService : IService
 {
     public bool FinishedEnsuring;
     
-    public readonly FileInfo BinkaDecoderFile = new(Path.Combine(App.DataFolder.FullName, "binka", "binkadec.exe"));
-    public readonly FileInfo RadaDecoderFile = new(Path.Combine(App.DataFolder.FullName, "rada", "radadec.exe"));
-    public readonly FileInfo VgmStreamFile = new(Path.Combine(App.DataFolder.FullName, "vgmstream", "vgmstream-cli.exe"));
+    // Native Oodle (oo2core universal dylib). Upstream 4.2.1 switched to the managed
+    // OodleSharp port, which fails to decompress some block types on streamed cosmetic
+    // payloads (head-only skin ports). The native library handles everything.
+    public readonly FileInfo NoodleFile = new(Path.Combine(App.DataFolder.FullName, "libnoodle.dylib"));
+
+    public void EnsureNoodle() => EnsureResource("Assets/Dependencies/libnoodle.dylib", NoodleFile);
+
+    private static readonly string Exe = OperatingSystem.IsWindows() ? ".exe" : string.Empty;
+    public readonly FileInfo BinkaDecoderFile = new(Path.Combine(App.DataFolder.FullName, "binka", $"binkadec{Exe}"));
+    public readonly FileInfo RadaDecoderFile = new(Path.Combine(App.DataFolder.FullName, "rada", $"radadec{Exe}"));
+    public readonly FileInfo VgmStreamFile = new(Path.Combine(App.DataFolder.FullName, "vgmstream", $"vgmstream-cli{Exe}"));
     
     public readonly DirectoryInfo VgmStreamFolder = new(Path.Combine(App.DataFolder.FullName, "vgmstream"));
 
@@ -20,9 +28,16 @@ public class DependencyService : IService
     {
         TaskService.Run(() =>
         {
-            EnsureResource("Assets/Dependencies/binkadec.exe", BinkaDecoderFile);
-            EnsureResource("Assets/Dependencies/radadec.exe", RadaDecoderFile);
-            EnsureVgmStream();
+            if (OperatingSystem.IsMacOS())
+            {
+                EnsureMacDecoders();
+            }
+            else
+            {
+                EnsureResource("Assets/Dependencies/binkadec.exe", BinkaDecoderFile);
+                EnsureResource("Assets/Dependencies/radadec.exe", RadaDecoderFile);
+                EnsureVgmStream();
+            }
             EnsureBlenderExtensions();
             EnsureUnrealPlugins();
             FinishedEnsuring = true;
@@ -37,6 +52,28 @@ public class DependencyService : IService
         targetFile.Directory?.Create();
         targetFile.Delete();
         File.WriteAllBytes(targetFile.FullName, assetStream.ReadToEnd());
+    }
+
+    // binkadec, radadec and vgmstream-cli for macOS, all carried by the app. vgmstream's own Mac download only starts
+    // with a set of Homebrew libraries installed, and it cannot decode RADA, which is what Fortnite's sounds use.
+    // How they are made: macos/decoders.
+    private void EnsureMacDecoders()
+    {
+        EnsureExecutable("vgmstream-cli", VgmStreamFile);
+        EnsureExecutable("binkadec", BinkaDecoderFile);
+        EnsureExecutable("blink", new FileInfo(Path.Combine(RadaDecoderFile.DirectoryName!, "blink")));
+        EnsureExecutable("radadrive", new FileInfo(Path.Combine(RadaDecoderFile.DirectoryName!, "radadrive")));
+        EnsureResource("Assets/Dependencies/radadec.exe", new FileInfo(Path.Combine(RadaDecoderFile.DirectoryName!, "radadec.exe")));
+        EnsureExecutable("radadec", RadaDecoderFile);
+    }
+
+    private void EnsureExecutable(string name, FileInfo targetFile)
+    {
+        EnsureResource($"Assets/Dependencies/mac/{name}", targetFile);
+        File.SetUnixFileMode(targetFile.FullName,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+            UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+            UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
     }
 
     private void EnsureVgmStream()

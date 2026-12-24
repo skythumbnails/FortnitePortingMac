@@ -162,9 +162,7 @@ public partial class MusicPackItem : ObservableObject
                 }
                 default:
                 {
-                    await FFMpegArguments.FromFileInput(wavPath)
-                        .OutputToFile(path, true, options => options.ForceFormat(Path.GetExtension(path)[1..]))
-                        .ProcessAsynchronously();
+                    await AudioEncoder.EncodeAsync(wavPath, path);
             
                     var file = new FileInfo(path);
                     Settings.ID3v2_writePictureDataLengthIndicator = false;

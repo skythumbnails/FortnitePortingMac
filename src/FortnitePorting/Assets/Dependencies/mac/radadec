@@ -1,0 +1,4 @@
+#!/bin/sh
+# radadec -i input.rada -o output.wav : radadec.exe's decoder on macOS (see macos/decoders in the source)
+here="$(dirname "$0")"
+exec "$here/blink" -L /dev/null "$here/radadrive" "$here/radadec.exe" "$2" "$4"

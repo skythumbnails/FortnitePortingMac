@@ -31,7 +31,6 @@ public partial class InfoService : ObservableObject, IService, ILogEventSink
     public SourceList<FPLogEvent> LogList = new();
     
     private readonly object _logLock = new();
-    private readonly object _messageLock = new();
     
     public string LogFilePath;
     
@@ -70,45 +69,56 @@ public partial class InfoService : ObservableObject, IService, ILogEventSink
         //if (!string.IsNullOrEmpty(data.Id))
            // Messages.RemoveAll(bar => bar.Id.Equals(data.Id));
         
-        Messages.Add(data);
+        ChangeMessages(() => Messages.Add(data));
         if (!data.AutoClose) return;
         
         TaskService.Run(async () =>
         {
             await Task.Delay((int) (data.CloseTime * 1000));
             
-            lock (_messageLock)
-                Messages.Remove(data);
+            ChangeMessages(() => Messages.Remove(data));
         });
     }
+
+    // Exports report from their own threads, several at once over MCP. The list is bound to the window, so all changes
+    // happen on the UI thread, in the order they were made: two at a time left it broken for every later export.
+    private static void ChangeMessages(Action change) => Dispatcher.UIThread.Post(change);
     
     public void UpdateMessage(string id, string message)
     {
-        var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
+        ChangeMessages(() =>
+        {
+            var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
 
-        foundInfoBar?.Message = message;
+            foundInfoBar?.Message = message;
+        });
     }
     
     public void UpdateTitle(string id, string title)
     {
-        var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
+        ChangeMessages(() =>
+        {
+            var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
 
-        foundInfoBar?.Title = title;
+            foundInfoBar?.Title = title;
+        });
     }
     
     public void UpdateMessageProgress(string id, int current, int total)
     {
-        var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
-        if (foundInfoBar is null) return;
-        foundInfoBar.UseProgress = true;
-        foundInfoBar.ProgressCurrent = current;
-        foundInfoBar.ProgressTotal = total;
+        ChangeMessages(() =>
+        {
+            var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
+            if (foundInfoBar is null) return;
+            foundInfoBar.UseProgress = true;
+            foundInfoBar.ProgressCurrent = current;
+            foundInfoBar.ProgressTotal = total;
+        });
     }
 
     public void CloseMessage(string id)
     {
-        lock (_messageLock)
-            Messages.RemoveAll(info => info.Id == id);
+        ChangeMessages(() => Messages.RemoveAll(info => info.Id == id));
     }
     
     public void Dialog(string title, string? message = null, object? content = null, DialogButton[]? buttons = null, bool canClose = true)
