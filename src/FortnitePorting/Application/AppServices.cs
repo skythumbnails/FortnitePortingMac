@@ -4,6 +4,7 @@ using System.Reflection;
 using FortnitePorting.Framework;
 using FortnitePorting.Services;
 using FortnitePorting.Models.CommandPalette.Sources;
+using FortnitePorting.Models.Mcp.Sources;
 using FortnitePorting.Providers;
 using FortnitePorting.ViewModels;
 using FortnitePorting.WindowModels;
@@ -20,6 +21,7 @@ public static class AppServices
         var serviceCollection = new ServiceCollection();
         serviceCollection.AddCommonServices();
         serviceCollection.AddCommandSources();
+        serviceCollection.AddMcpToolSources();
         serviceCollection.AddViewModels();
 
         Services = serviceCollection.BuildServiceProvider();
@@ -31,6 +33,7 @@ public static class AppServices
     public static DependencyService Dependencies => Services.GetRequiredService<DependencyService>();
     public static InfoService Info => Services.GetRequiredService<InfoService>();
     public static APIService Api => Services.GetRequiredService<APIService>();
+    public static FeatureFlagsService FeatureFlags => Services.GetRequiredService<FeatureFlagsService>();
     public static NavigationService Navigation => Services.GetRequiredService<NavigationService>();
     public static CUE4ParseService UEParse => Services.GetRequiredService<CUE4ParseService>();
     public static SupabaseService SupaBase => Services.GetRequiredService<SupabaseService>();
@@ -44,6 +47,7 @@ public static class AppServices
     public static ExportAssetProvider ExportAssets => Services.GetRequiredService<ExportAssetProvider>();
     public static WindowManagerService WindowManager => Services.GetRequiredService<WindowManagerService>();
     public static AudioPlaybackService Audio => Services.GetRequiredService<AudioPlaybackService>();
+    public static McpService Mcp => Services.GetRequiredService<McpService>();
    
     // ViewModels
     public static AppWindowModel AppWM => Services.GetRequiredService<AppWindowModel>();
@@ -81,6 +85,19 @@ public static class AppServiceExtensions
             {
                 collection.AddSingleton(sourceType);
                 collection.AddSingleton(typeof(ICommandSource), provider => provider.GetRequiredService(sourceType));
+            }
+        }
+
+        public void AddMcpToolSources()
+        {
+            var sourceTypes = Assembly.GetAssembly(typeof(IMcpToolSource))?
+                .GetTypes()
+                .Where(type => !type.IsAbstract && type.IsAssignableTo(typeof(IMcpToolSource))) ?? [];
+
+            foreach (var sourceType in sourceTypes)
+            {
+                collection.AddSingleton(sourceType);
+                collection.AddSingleton(typeof(IMcpToolSource), provider => provider.GetRequiredService(sourceType));
             }
         }
     

@@ -38,50 +38,70 @@
             <Grid Grid.Column="0">
                 <sidebar:Sidebar x:Name="Sidebar" ItemSelected="OnSidebarItemSelected">
                     <sidebar:Sidebar.Header>
-                        <controls:AppHeader x:Name="SidebarHeader" />
+                        <controls:AppHeader />
                     </sidebar:Sidebar.Header>
                     <sidebar:Sidebar.Items>
-                        <sidebar:SidebarItemText Text="General" />
-                        <sidebar:SidebarItemButton Text="Home" Icon="Home" Tag="{x:Type views:HomeView}" />
-                        <sidebar:SidebarItemButton Text="Help" Icon="Help" IsSelectable="False"
-                                                   ItemPressed="OnHelpPressed" />
+                        <sidebar:SidebarItemGroup Title="General" IsCollapsible="False">
+                            <sidebar:SidebarItemGroup.Items>
+                                <sidebar:SidebarItemButton Text="Home" Icon="Home" Tag="{x:Type views:HomeView}" />
+                                <sidebar:SidebarItemButton Text="Help" Icon="Help" IsSelectable="False"
+                                                           ItemPressed="OnHelpPressed" />
+                            </sidebar:SidebarItemGroup.Items>
+                        </sidebar:SidebarItemGroup>
 
                         <sidebar:SidebarItemSeparator />
 
-                        <sidebar:SidebarItemContent>
-                            <Grid ColumnDefinitions="* 8 Auto">
-                                
-                                <sidebar:SidebarItemText Grid.Column="0" Text="Library" />
-                                
-                                <loading:ButtonPulseLoading Grid.Column="2" Width="64" Margin="{ext:Space -2, 0}" Opacity="0.5"
+                        <sidebar:SidebarItemGroup Title="Library" IsCollapsible="False">
+                            <sidebar:SidebarItemGroup.HeaderContent>
+                                <loading:ButtonPulseLoading Width="64" Margin="{ext:Space -2, 0}" Opacity="0.5"
                                                             IsVisible="{Binding !UEParse.FinishedLoading}"/>
-                            </Grid>
-                        </sidebar:SidebarItemContent>
-                        <sidebar:SidebarItemButton Text="Assets" Icon="File" Tag="{x:Type views:AssetsView}"
-                                                   IsEnabled="{Binding UEParse.FinishedLoading}" />
-                        <sidebar:SidebarItemButton Text="Files" Icon="Folder" Tag="{x:Type views:FilesView}"
-                                                   IsEnabled="{Binding UEParse.FinishedLoading}" />
-                        <sidebar:SidebarItemButton Text="Maps" Icon="Map" Tag="{x:Type views:MapView}"
-                                                   IsEnabled="{Binding UEParse.FinishedLoading}" />
-                        <sidebar:SidebarItemButton Text="Music" Icon="Music" Tag="{x:Type views:MusicView}"
-                                                   IsEnabled="{Binding UEParse.FinishedLoading}" />
+                            </sidebar:SidebarItemGroup.HeaderContent>
+                            <sidebar:SidebarItemGroup.Items>
+                                <sidebar:SidebarItemButton Text="Assets" Icon="File" Tag="{x:Type views:AssetsView}"
+                                                           IsEnabled="{Binding UEParse.FinishedLoading}" />
+                                <sidebar:SidebarItemButton Text="Files" Icon="Folder" Tag="{x:Type views:FilesView}"
+                                                           IsEnabled="{Binding UEParse.FinishedLoading}" />
+                                <sidebar:SidebarItemButton Text="Maps" Icon="Map" Tag="{x:Type views:MapView}"
+                                                           IsEnabled="{Binding UEParse.FinishedLoading}" />
+                                <sidebar:SidebarItemButton Text="Music" Icon="Music" Tag="{x:Type views:MusicView}"
+                                                           IsEnabled="{Binding UEParse.FinishedLoading}" />
+                            </sidebar:SidebarItemGroup.Items>
+                        </sidebar:SidebarItemGroup>
 
                         <sidebar:SidebarItemSeparator />
 
-                        <sidebar:SidebarItemText Text="Export" />
-                        <sidebar:SidebarItemButton Text="Plugins" Icon="Plug" Tag="{x:Type views:PluginView}" />
-                        <sidebar:SidebarItemButton Text="Config" Icon="FileCog"
-                                                   Tag="{x:Type views:ExportSettingsView}" />
+                        <sidebar:SidebarItemGroup Title="Export" IsCollapsible="False">
+                            <sidebar:SidebarItemGroup.Items>
+                                <sidebar:SidebarItemButton Text="Plugins" Icon="Plug" Tag="{x:Type views:PluginView}" />
+                                <sidebar:SidebarItemButton Text="Config" Icon="FileCog"
+                                                           Tag="{x:Type views:ExportSettingsView}" />
+                            </sidebar:SidebarItemGroup.Items>
+                        </sidebar:SidebarItemGroup>
 
-                        <sidebar:SidebarItemSeparator />
+                        <sidebar:SidebarItemSeparator IsVisible="{ext:FeatureFlag 'online_enable', Default=True}" />
 
-                        <sidebar:SidebarItemText Text="Online" />
-                        <sidebar:SidebarItemButton Text="Chat" Icon="Message" Tag="{x:Type views:ChatView}"
-                                                   IsEnabled="{Binding SupaBase.IsLoggedIn}"
-                                                   NotificationCount="{Binding Chat.UnseenMessageCount}"/>
-                        <sidebar:SidebarItemButton Text="Leaderboard" Icon="Trophy"
-                                                   Tag="{x:Type views:LeaderboardView}"
-                                                   IsEnabled="{Binding SupaBase.IsLoggedIn}"/>
+                        <sidebar:SidebarItemGroup Title="Online"
+                                                  IsCollapsible="False"
+                                                  IsVisible="{ext:FeatureFlag 'online_enable', Default=True}">
+                            <sidebar:SidebarItemGroup.Items>
+                                <sidebar:SidebarItemButton Text="Chat" Icon="Message" Tag="{x:Type views:ChatView}"
+                                                           IsEnabled="{Binding SupaBase.IsLoggedIn}"
+                                                           NotificationCount="{Binding Chat.UnseenMessageCount}"/>
+                                <sidebar:SidebarItemButton Text="Leaderboard" Icon="Trophy"
+                                                           Tag="{x:Type views:LeaderboardView}"
+                                                           IsEnabled="{Binding SupaBase.IsLoggedIn}"/>
+                                <sidebar:SidebarItemButton Text="Wrapped" Icon="Sparkles"
+                                                           Tag="{x:Type views:WrappedView}"
+                                                           IsVisible="{ext:FeatureFlag 'wrapped_enable', Default=False}">
+                                    <sidebar:SidebarItemButton.IsEnabled>
+                                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                            <Binding Path="SupaBase.IsLoggedIn" />
+                                            <Binding Path="UEParse.FinishedLoading" />
+                                        </MultiBinding>
+                                    </sidebar:SidebarItemButton.IsEnabled>
+                                </sidebar:SidebarItemButton>
+                            </sidebar:SidebarItemGroup.Items>
+                        </sidebar:SidebarItemGroup>
 
                     </sidebar:Sidebar.Items>
 
@@ -112,8 +132,7 @@
                                                VerticalAlignment="Center"
                                                Classes="TextFillColorSecondaryBrush" />
 
-                                    <TextBlock x:Name="CommandPaletteShortcut"
-                                               Grid.Column="3"
+                                    <TextBlock Grid.Column="3"
                                                Text="Ctrl+K"
                                                VerticalAlignment="Center"
                                                Classes="CaptionTextBlockStyle TextFillColorTertiaryBrush" />
@@ -179,7 +198,9 @@
             <Border x:Name="ContentBorder" Grid.Column="1" Background="{DynamicResource ContentBorderBackgroundBrush}"
                     BorderThickness="2 2 0 0" CornerRadius="16 0 0 0"
                     BorderBrush="{DynamicResource ContentBorderBorderBrush}" Margin="0 35 0 0" ClipToBounds="True">
-                <ui:Frame x:Name="ContentFrame" IsNavigationStackEnabled="False" />
+                <Border CornerRadius="14 0 0 0" ClipToBounds="True">
+                    <Grid x:Name="ContentHost" />
+                </Border>
             </Border>
         </Grid>
 
@@ -416,6 +437,6 @@
                                  Grid.Row="0" 
                                  Grid.RowSpan="2" />
 
-        <controls:WindowTitleBar x:Name="WindowsChromeButtons" Grid.Row="0"/>
+        <controls:WindowTitleBar Grid.Row="0"/>
     </Grid>
 </Window>

@@ -18,6 +18,8 @@ namespace FortnitePorting.Exporting.Extensions;
 
 public static class SoundExtensions
 {
+    private const int DecoderTimeout = 30000;
+    
     public static bool TrySaveSoundToPath(USoundWave soundWave, string path,
         FileInfo? binkaDecoder = null, FileInfo? radaDecoder = null, FileInfo? vgmStream = null)
     {
@@ -31,10 +33,10 @@ public static class SoundExtensions
                 SaveADPCMAsWav(data, path, vgmStream);
                 break;
             case "binka":
-                SaveBinkaAsWav(data, path, binkaDecoder, vgmStream);
+                SaveBinkaAsWav(data, path, binkaDecoder);
                 break;
             case "rada":
-                SaveRadaAsWav(data, path, radaDecoder, vgmStream);
+                SaveRadaAsWav(data, path, radaDecoder);
                 break;
         }
 
@@ -84,105 +86,39 @@ public static class SoundExtensions
         return false;
     }
 
-    public static void SaveBinkaAsWav(byte[] data, string outPath, FileInfo? binkaDecoder = null, FileInfo? vgmStream = null)
+    private static void RunDecoderProcess(byte[] data, string outPath, string extension, FileInfo? decoder, string argumentsFormat)
     {
-        if (OperatingSystem.IsMacOS() ? vgmStream is null : binkaDecoder is null) return;
-        var binkaPath = Path.ChangeExtension(outPath, "binka");
-        File.WriteAllBytes(binkaPath, data);
+        if (decoder is null) return;
+        var tempPath = Path.ChangeExtension(outPath, extension);
+        File.WriteAllBytes(tempPath, data);
 
-        using (var binkaProcess = new Process())
+        using (var process = new Process())
         {
-            // binkadec is a Windows-only RAD Game Tools binary. vgmstream-cli (which is shipped on
-            // macOS via DependencyService.EnsureVgmStream) supports Bink Audio decoding, so route
-            // through it on Mac instead.
-            if (OperatingSystem.IsMacOS())
+            process.StartInfo = new ProcessStartInfo
             {
-                binkaProcess.StartInfo = new ProcessStartInfo
-                {
-                    FileName = vgmStream!.FullName,
-                    Arguments = $"-o \"{outPath}\" \"{binkaPath}\"",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-            }
-            else
-            {
-                binkaProcess.StartInfo = new ProcessStartInfo
-                {
-                    FileName = binkaDecoder!.FullName,
-                    Arguments = $"-i \"{binkaPath}\" -o \"{outPath}\"",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-            }
-
-            binkaProcess.Start();
-            binkaProcess.WaitForExit();
-        }
-
-        FileSystemExtensions.TryDeleteFile(binkaPath);
-    }
-
-    public static void SaveRadaAsWav(byte[] data, string outPath, FileInfo? radaDecoder = null, FileInfo? vgmStream = null)
-    {
-        if (OperatingSystem.IsMacOS() ? vgmStream is null : radaDecoder is null) return;
-        var radaPath = Path.ChangeExtension(outPath, "rada");
-        File.WriteAllBytes(radaPath, data);
-
-        using (var radaProcess = new Process())
-        {
-            // radadec isn't shipped on macOS either; fall back to vgmstream-cli the same way.
-            if (OperatingSystem.IsMacOS())
-            {
-                radaProcess.StartInfo = new ProcessStartInfo
-                {
-                    FileName = vgmStream!.FullName,
-                    Arguments = $"-o \"{outPath}\" \"{radaPath}\"",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-            }
-            else
-            {
-                radaProcess.StartInfo = new ProcessStartInfo
-                {
-                    FileName = radaDecoder!.FullName,
-                    Arguments = $"-i \"{radaPath}\" -o \"{outPath}\"",
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true
-                };
-            }
-
-            radaProcess.Start();
-            radaProcess.WaitForExit();
-        }
-
-        FileSystemExtensions.TryDeleteFile(radaPath);
-    }
-
-    public static void SaveADPCMAsWav(byte[] data, string outPath, FileInfo? vgmStream = null)
-    {
-        if (vgmStream is null) return;
-        var adpcmPath = Path.ChangeExtension(outPath, "adpcm");
-        File.WriteAllBytes(adpcmPath, data);
-
-        using (var adpcmProcess = new Process())
-        {
-            adpcmProcess.StartInfo = new ProcessStartInfo
-            {
-                FileName = vgmStream.FullName,
-                Arguments = $"-o \"{outPath}\" \"{adpcmPath}\"",
+                FileName = decoder.FullName,
+                Arguments = string.Format(argumentsFormat, tempPath, outPath),
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
 
-            adpcmProcess.Start();
-            adpcmProcess.WaitForExit();
+            process.Start();
+            
+            if (!process.WaitForExit(DecoderTimeout))
+                process.Kill(entireProcessTree: true);
         }
 
-        FileSystemExtensions.TryDeleteFile(adpcmPath);
+        FileSystemExtensions.TryDeleteFile(tempPath);
     }
+
+    public static void SaveBinkaAsWav(byte[] data, string outPath, FileInfo? binkaDecoder = null)
+        => RunDecoderProcess(data, outPath, "binka", binkaDecoder, "-i \"{0}\" -o \"{1}\"");
+
+    public static void SaveRadaAsWav(byte[] data, string outPath, FileInfo? radaDecoder = null)
+        => RunDecoderProcess(data, outPath, "rada", radaDecoder, "-i \"{0}\" -o \"{1}\"");
+
+    public static void SaveADPCMAsWav(byte[] data, string outPath, FileInfo? vgmStream = null)
+        => RunDecoderProcess(data, outPath, "adpcm", vgmStream, "-o \"{1}\" \"{0}\"");
 
     extension(USoundCue root)
     {
